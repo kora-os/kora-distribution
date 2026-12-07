@@ -1,0 +1,9 @@
+{
+  "kernel": "../koraos",
+  "emulators": {
+    "zx": {
+      "checkout": "../emulator-zx",
+      "program": "gozx.elf"
+    }
+  }
+}
