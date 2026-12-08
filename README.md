@@ -4,7 +4,18 @@ Build KoraOS and its bundled userland components from one checkout. Today the ke
 
 ## Quick start
 
-Run these commands from `~/dev/kora/kora-distribution`.
+Clone the three repositories as siblings. If you already have one of the checkouts, reuse it.
+
+```sh
+mkdir -p ~/dev/kora
+cd ~/dev/kora
+git clone https://github.com/kora-os/kernel.git koraos
+git clone https://github.com/kora-os/emulator-zx.git
+git clone https://github.com/kora-os/kora-distribution.git
+cd kora-distribution
+```
+
+Run the build commands from `kora-distribution`.
 
 | Command | Result |
 | --- | --- |
