@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, ci/bootstrap]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,11 +17,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Check out the published ZX emulator
+      - name: Check out the reviewed ZX port revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          repository: kora-os/emulator-zx
-          ref: main
+          repository: lazzelor/emulator-zx
+          ref: 851d257ce8e2b29f172e0f7b24fe8ff018bc3481
           path: build/ci-inputs/zx
           persist-credentials: false
       - name: Check out the emulator's kernel pin
