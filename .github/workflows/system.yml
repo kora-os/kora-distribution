@@ -1,0 +1,395 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The whole system, built and tested: the userfs assembled from the kernel's
+# probes, userland and KoraCLI; every kernel target; the QEMU smoke test on
+# virt, raspi3b and raspi4b with their storage profiles; the emulators; the
+# SD image. kora runs it on its own pins (ci.yml); a component runs it for
+# its changes:
+#
+#   jobs:
+#     system:
+#       uses: kora-os/kora/.github/workflows/system.yml@main
+#       with:
+#         component: kernel     # or userland, koracli, emulator-zx, emulator-c64
+#
+# Then that change goes in its own submodule; each other component is the
+# branch of the same name in the author's fork when there is one (a companion
+# change, which may be in kora too: its tests and pins), else its main.
+name: System
+on:
+  workflow_call:
+    inputs:
+      component:
+        description: "The calling component (kora-os repository name), or empty for kora itself"
+        type: string
+        default: ""
+permissions:
+  contents: read
+jobs:
+  resolve:
+    name: Resolve the components
+    runs-on: ubuntu-24.04
+    outputs:
+      kora: ${{ steps.resolve.outputs.kora }}
+      components: ${{ steps.resolve.outputs.components }}
+    steps:
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPONENT: ${{ inputs.component }}
+          CHANGE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          CHANGE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          AUTHOR: ${{ github.event.pull_request.head.repo.owner.login }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          # companion REPO: the author's fork of kora-os/REPO, if it has BRANCH.
+          companion() {
+            # Not main: a fork's main is often just stale.
+            [ -n "$AUTHOR" ] && [ -n "$BRANCH" ] && [ "$BRANCH" != main ] || return 1
+            local fork
+            fork=$(gh api "repos/kora-os/$1/forks" --paginate \
+              --jq ".[] | select(.owner.login == \"$AUTHOR\") | .clone_url" | head -n 1)
+            [ -n "$fork" ] && git ls-remote --exit-code --heads "$fork" "$BRANCH" > /dev/null || return 1
+            echo "$fork"
+          }
+          # tip URL REF: the commit REF names in URL (not "head": companion uses head).
+          tip() { git ls-remote --exit-code "$1" "refs/heads/$2" | cut -f1; }
+          if [ -z "$COMPONENT" ]; then
+            # kora itself, at its pins.
+            echo "kora=https://github.com/$CHANGE_REPO.git $CHANGE_SHA" >> "$GITHUB_OUTPUT"
+            echo "components=" >> "$GITHUB_OUTPUT"
+            echo "kora: $CHANGE_REPO $CHANGE_SHA, components at its pins"
+            exit 0
+          fi
+          if fork=$(companion kora); then url=$fork; sha=$(tip "$fork" "$BRANCH")
+          else url=https://github.com/kora-os/kora.git; sha=$(tip "$url" main); fi
+          echo "kora=$url $sha" >> "$GITHUB_OUTPUT"
+          echo "kora: $url $sha"
+          components=""
+          for repo in kernel userland koracli emulator-zx emulator-c64; do
+            case "$repo" in emulator-*) dir="emulators/${repo#emulator-}" ;; *) dir=$repo ;; esac
+            if [ "$repo" = "$COMPONENT" ]; then url="https://github.com/$CHANGE_REPO.git"; sha=$CHANGE_SHA
+            elif fork=$(companion "$repo"); then url=$fork; sha=$(tip "$fork" "$BRANCH")
+            else url="https://github.com/kora-os/$repo.git"; sha=$(tip "$url" main); fi
+            echo "$repo: $url $sha"
+            components="$components $dir|$url|$sha"
+          done
+          echo "components=$components" >> "$GITHUB_OUTPUT"
+
+  userfs:
+    name: Userfs
+    needs: resolve
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the system
+        env: &checkout
+          KORA: ${{ needs.resolve.outputs.kora }}
+          COMPONENTS: ${{ needs.resolve.outputs.components }}
+        run: &checkout-script |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          read -r url sha <<< "$KORA"
+          git init -q .
+          git fetch -q --depth 1 "$url" "$sha"
+          git checkout -q FETCH_HEAD
+          if [ -z "$COMPONENTS" ]; then
+            git submodule update --init --depth 1
+          else
+            for entry in $COMPONENTS; do
+              IFS='|' read -r dir url sha <<< "$entry"
+              git init -q "$dir"
+              git -C "$dir" fetch -q --depth 1 "$url" "$sha"
+              git -C "$dir" checkout -q FETCH_HEAD
+            done
+          fi
+          git submodule status || true
+      - name: Install the toolchain
+        run: |
+          # The runner's Microsoft package source answers 403 now and then; nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm cmake mtools ripgrep
+      - name: Build the components and assemble the userfs
+        run: ./build.sh --userfs-only
+      - name: Upload the userfs
+        uses: actions/upload-artifact@v7
+        with:
+          name: userfs
+          path: |
+            build/userfs/koraos.img
+            build/sources.json
+          if-no-files-found: error
+
+  build-and-smoke:
+    name: Build kernels + QEMU smoke test
+    needs: [resolve, userfs]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the system
+        env: *checkout
+        run: *checkout-script
+      - uses: actions/download-artifact@v7
+        with:
+          name: userfs
+          path: build
+      - name: Install kernel toolchain and QEMU
+        run: |
+          # The runner's Microsoft package source answers 403 now and then; nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm cmake mtools dosfstools qemu-system-arm
+      - name: Build all targets with a 16M ramdisk
+        run: kernel/build.sh --target all --ramdisk 16M --build-dir build/kernel --userfs-dir build/userfs
+      - name: Build and stage both hardware release targets
+        run: kernel/build.sh --target hw_raspi3b --target hw_raspi4b --release --build-dir build/kernel --userfs-dir build/userfs --install-to sdcard-boot
+      - name: Kernels never touch FP/SIMD registers
+        run: kernel/tests/check-kernel-fp.py build/kernel/debug/*/kernel.elf build/kernel/release/*/kernel.elf
+      - name: QEMU raspi3b smoke, writing to the ramdisk root
+        run: tests/run-qemu-smoke.py --target qemu_raspi3b --ramdisk 16 --stress 3 --keyboard --mouse
+      - name: Create boot image with both hardware targets
+        run: kernel/create-sd-image.sh --target all --release --build-dir build/kernel --userfs-dir build/userfs --output build/koraos-boot.img
+      - name: Verify both hardware boot files
+        run: |
+          test -s sdcard-boot/kernel8-rpi3.img
+          test -s sdcard-boot/kernel8-rpi4.img
+          test -s sdcard-boot/LICENCE.broadcom
+          test -s sdcard-boot/bin/init
+          mdir -i build/koraos-boot.img ::/
+          mdir -i build/koraos-boot.img ::/bin/init
+      - name: Upload raspi3b smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qemu-raspi3b
+          path: build/kernel/debug/qemu_raspi3b/qemu-smoke/
+          if-no-files-found: ignore
+
+  virt-tests:
+    name: QEMU virt (${{ matrix.profile }})
+    needs: [resolve, userfs]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: embedded-graphics
+            args: --ramdisk 16 --repeat 64 --smp 4 --stress 3
+          - profile: disk-keyboard
+            args: --ramdisk 16 --ram 128M --disk build/userfs/koraos.img --keyboard --mouse --repeat 256
+          - profile: mbr-disk
+            args: --ramdisk 16 --disk build/mbr-root.img --repeat 64
+          - profile: multi-volume
+            args: --ramdisk 16 --disk build/multi-root.img --multi-volume --repeat 64
+          - profile: writable-filesystem
+            args: ""
+          - profile: serial-small-ram
+            args: --ramdisk 16 --ram 64M --no-graphics --repeat 32
+          - profile: el2-entry
+            args: --ramdisk 16 --el2 --repeat 32 --smp 4 --stress 3
+          - profile: gicv3
+            args: --ramdisk 16 --gic 3 --smp 4 --repeat 64 --stress 3
+          - profile: gicv3-el2
+            args: --ramdisk 16 --gic 3 --el2 --smp 4 --repeat 32 --stress 3
+          - profile: no-ramdisk
+            args: --disk build/userfs/koraos.img --smp 4
+    steps:
+      - name: Check out the system
+        env: *checkout
+        run: *checkout-script
+      - uses: actions/download-artifact@v7
+        with:
+          name: userfs
+          path: build
+      - name: Install kernel toolchain and QEMU
+        run: |
+          # The runner's Microsoft package source answers 403 now and then; nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm cmake mtools dosfstools qemu-system-arm
+      - name: Build virt with a 16M ramdisk
+        if: matrix.profile != 'no-ramdisk'
+        run: kernel/build.sh --target qemu_virt --ramdisk 16M --build-dir build/kernel --userfs-dir build/userfs
+      - name: Build virt without a ramdisk (it boots from a VirtIO disk)
+        if: matrix.profile == 'no-ramdisk'
+        run: kernel/build.sh --target qemu_virt --build-dir build/kernel --userfs-dir build/userfs
+      - name: Wrap shared root in a scratch MBR image
+        if: matrix.profile == 'mbr-disk'
+        run: kernel/tests/create-mbr-image.py --output build/mbr-root.img build/userfs/koraos.img
+      - name: Create two labeled scratch partitions
+        if: matrix.profile == 'multi-volume'
+        run: kernel/tests/create-multivolume-image.py --output build/multi-root.img build/userfs/koraos.img
+      - name: Exercise development profile
+        if: matrix.profile != 'writable-filesystem'
+        run: tests/run-qemu-smoke.py --target qemu_virt --out build/kernel/debug/qemu_virt/qemu-${{ matrix.profile }} ${{ matrix.args }}
+      - name: Verify writable scratch filesystem from QEMU to host
+        if: matrix.profile == 'writable-filesystem'
+        run: tests/run-qemu-write.py --out build/kernel/debug/qemu_virt/qemu-${{ matrix.profile }}
+      - name: Reject invalid configured root disk
+        if: matrix.profile == 'disk-keyboard'
+        run: |
+          truncate -s 2M build/invalid.img
+          tests/run-qemu-smoke.py --target qemu_virt --disk build/invalid.img --expect-root-failure --no-graphics --out build/kernel/debug/qemu_virt/qemu-invalid-disk
+      - name: Stop with a message when nothing has /bin/init
+        if: matrix.profile == 'no-ramdisk'
+        run: tests/run-qemu-smoke.py --target qemu_virt --expect-root-failure --no-graphics --out build/kernel/debug/qemu_virt/qemu-no-root
+      - name: Upload virt serial logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: virt-${{ matrix.profile }}
+          path: build/kernel/debug/qemu_virt/qemu-*/
+          if-no-files-found: ignore
+
+  sd-tests:
+    name: QEMU raspi3b storage (${{ matrix.profile }})
+    needs: [resolve, userfs]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: sdsc-read-only
+            size: 64
+          - profile: sdhc-read-only
+            size: 4096
+          - profile: sdhc-writable
+            size: 4096
+          - profile: usb-read-only
+          - profile: sd-usb-writable
+            size: 4096
+    steps:
+      - name: Check out the system
+        env: *checkout
+        run: *checkout-script
+      - uses: actions/download-artifact@v7
+        with:
+          name: userfs
+          path: build
+      - name: Install kernel toolchain and QEMU
+        run: |
+          # The runner's Microsoft package source answers 403 now and then; nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm cmake mtools dosfstools qemu-system-arm
+      - name: Build raspi3b without a ramdisk (it boots from the drive)
+        if: ${{ !endsWith(matrix.profile, 'writable') }}
+        run: kernel/build.sh --target qemu_raspi3b --build-dir build/kernel --userfs-dir build/userfs
+      - name: Read a scratch card
+        if: startsWith(matrix.profile, 'sd') && !endsWith(matrix.profile, 'writable')
+        run: |
+          kernel/tests/create-sd-card-image.py build/userfs/koraos.img --output build/sd-card.img --size-mib ${{ matrix.size }}
+          tests/run-qemu-smoke.py --target qemu_raspi3b --sd build/sd-card.img --out build/kernel/debug/qemu_raspi3b/qemu-${{ matrix.profile }}
+      - name: Read a scratch USB drive from every core, beside a USB keyboard
+        if: matrix.profile == 'usb-read-only'
+        run: |
+          kernel/tests/create-sd-card-image.py build/userfs/koraos.img --output build/usb-stick.img --label USBSTICK
+          tests/run-qemu-smoke.py --target qemu_raspi3b --stress 3 --usb-stick build/usb-stick.img --out build/kernel/debug/qemu_raspi3b/qemu-${{ matrix.profile }}
+      - name: Build raspi3b with storage writes enabled
+        if: endsWith(matrix.profile, 'writable')
+        run: kernel/build.sh --target qemu_raspi3b --storage-writable --build-dir build/storage-writable --userfs-dir build/userfs
+      - name: Write a scratch card and verify it on the host
+        if: matrix.profile == 'sdhc-writable'
+        run: tests/run-qemu-storage-write.py --size-mib ${{ matrix.size }} --out build/kernel/debug/qemu_raspi3b/qemu-${{ matrix.profile }}
+      - name: Write a scratch card and USB drive together and verify them on the host
+        if: matrix.profile == 'sd-usb-writable'
+        run: tests/run-qemu-storage-write.py --media both --size-mib ${{ matrix.size }} --out build/kernel/debug/qemu_raspi3b/qemu-${{ matrix.profile }}
+      - name: Upload storage serial logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-${{ matrix.profile }}
+          path: |
+            build/kernel/debug/qemu_raspi3b/qemu-*/*.log
+            build/kernel/debug/qemu_raspi3b/qemu-*/*.png
+          if-no-files-found: ignore
+
+  raspi4b-tests:
+    # QEMU's raspi4b machine arrived in QEMU 9.0; Ubuntu 24.04 ships 8.2, so
+    # this job runs in Debian trixie (QEMU 10).
+    name: QEMU raspi4b (${{ matrix.profile }})
+    needs: [resolve, userfs]
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: smoke-stress
+          - profile: sdhc-read-only
+          - profile: sdhc-writable
+    steps:
+      - name: Install kernel toolchain and QEMU
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates python3 clang lld llvm cmake make mtools dosfstools qemu-system-arm
+      - name: Check out the system
+        shell: bash
+        env: *checkout
+        run: *checkout-script
+      - uses: actions/download-artifact@v7
+        with:
+          name: userfs
+          path: build
+      - name: Build raspi4b with a 1G ramdisk (above the first gigabyte)
+        if: matrix.profile == 'smoke-stress'
+        run: kernel/build.sh --target qemu_raspi4b --ramdisk 1G --build-dir build/kernel --userfs-dir build/userfs
+      - name: Build raspi4b without a ramdisk (it boots from the card)
+        if: matrix.profile == 'sdhc-read-only'
+        run: kernel/build.sh --target qemu_raspi4b --build-dir build/kernel --userfs-dir build/userfs
+      - name: Smoke test with repeated thread, kill and demo steps, writing to the ramdisk
+        if: matrix.profile == 'smoke-stress'
+        run: tests/run-qemu-smoke.py --target qemu_raspi4b --ramdisk 1024 --stress 3 --out build/kernel/debug/qemu_raspi4b/qemu-${{ matrix.profile }}
+      - name: Read a scratch card on EMMC2
+        if: matrix.profile == 'sdhc-read-only'
+        run: |
+          kernel/tests/create-sd-card-image.py build/userfs/koraos.img --output build/sd-card.img --size-mib 4096
+          tests/run-qemu-smoke.py --target qemu_raspi4b --sd build/sd-card.img --out build/kernel/debug/qemu_raspi4b/qemu-${{ matrix.profile }}
+      - name: Build raspi4b with storage writes enabled
+        if: matrix.profile == 'sdhc-writable'
+        run: kernel/build.sh --target qemu_raspi4b --storage-writable --build-dir build/storage-writable --userfs-dir build/userfs
+      - name: Write a scratch card on EMMC2 and verify it on the host
+        if: matrix.profile == 'sdhc-writable'
+        run: tests/run-qemu-storage-write.py --target qemu_raspi4b --size-mib 4096 --out build/kernel/debug/qemu_raspi4b/qemu-${{ matrix.profile }}
+      - name: Upload raspi4b serial logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: raspi4b-${{ matrix.profile }}
+          path: |
+            build/kernel/debug/qemu_raspi4b/qemu-*/*.log
+            build/kernel/debug/qemu_raspi4b/qemu-*/*.png
+          if-no-files-found: ignore
+
+  emulators:
+    name: Emulators and SD image
+    needs: resolve
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the system
+        env: *checkout
+        run: *checkout-script
+      - name: Install build tools and QEMU
+        run: |
+          # The runner's Microsoft package source answers 403 now and then; nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm cmake make mtools dosfstools ripgrep qemu-system-arm
+      - name: Verify install behavior
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Build and smoke-test both emulators in QEMU
+        run: ./build.sh --build-dir build/ci-qemu --smoke
+      - name: Build and inspect the Raspberry Pi SD image
+        run: |
+          ./build.sh --build-dir build/ci-sd --release --sd-image
+          for file in kernel8-rpi3.img kernel8-rpi4.img bin/init bin/koracli emulators/zx/gozx emulators/c64/go64 \
+            emulators/c64/roms/open/{basic.rom,kernal.rom,chargen.rom,source.tar.gz}; do
+            mdir -i build/ci-sd/koraos-boot.img "::/$file"
+          done
+      - name: Upload emulator smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulators
+          path: build/ci-qemu/smoke/
+          if-no-files-found: ignore

@@ -1,0 +1,20 @@
+[submodule "kernel"]
+	path = kernel
+	url = https://github.com/kora-os/kernel.git
+	branch = main
+[submodule "userland"]
+	path = userland
+	url = https://github.com/kora-os/userland.git
+	branch = main
+[submodule "koracli"]
+	path = koracli
+	url = https://github.com/kora-os/koracli.git
+	branch = main
+[submodule "emulators/zx"]
+	path = emulators/zx
+	url = https://github.com/kora-os/emulator-zx.git
+	branch = main
+[submodule "emulators/c64"]
+	path = emulators/c64
+	url = https://github.com/kora-os/emulator-c64.git
+	branch = main

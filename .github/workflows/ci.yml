@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# kora's own CI: the system at its pins (system.yml), and kora's own checks.
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kora-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    name: Feature status
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Feature status file
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-yaml
+          tests/check-features.py
+  system:
+    uses: ./.github/workflows/system.yml
