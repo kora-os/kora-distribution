@@ -1608,6 +1608,13 @@ def run(q, graphics=True, keyboard=None, repeat=0, multi_volume=False, write_tes
         """Two lines from different programs, in either order."""
         m = q.expect(first + b"|" + second, timeout=timeout)
         q.expect(second if re.fullmatch(first, m.group(0)) else first, timeout=timeout)
+
+    def expect_all(*patterns, timeout=30):
+        """Lines from different programs, in any order."""
+        left = list(patterns)
+        while left:
+            m = q.expect(b"|".join(left), timeout=timeout)
+            left.remove(next(p for p in left if re.fullmatch(p, m.group(0))))
     SHELL_FRONT = LINE + rb"screens: screen \d+ in front \(koracli\)"
 
     def screen_manager():
@@ -1643,9 +1650,11 @@ def run(q, graphics=True, keyboard=None, repeat=0, multi_volume=False, write_tes
         time.sleep(0.2)
         uniform("screens-red-again", COLOURS[red])
         q.key("x")
-        q.expect(LINE + rb"screenprobe: red ends, screen open")
-        q.expect(LINE + rb"screens: screen %d closed \(screenprobe red\), its program ended" % red_id)
-        q.expect(LINE + rb"screens: screen %d in front" % green_id)
+        # The probe's last line and the manager's, through different
+        # consoles: either may come first.
+        expect_all(LINE + rb"screenprobe: red ends, screen open",
+                   LINE + rb"screens: screen %d closed \(screenprobe red\), its program ended" % red_id,
+                   LINE + rb"screens: screen %d in front" % green_id)
         time.sleep(0.2)
         uniform("screens-green-again", COLOURS[green])
         q.key("x")
