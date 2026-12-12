@@ -243,7 +243,9 @@ def build(args, out, paths, cmake_components, programs, install_to, image_out):
             size = (userfs.stat().st_size + MIB - 1) // MIB
             run(kernel_build, *common, *target_flags(ramdisk_targets), "--ramdisk", f"{size}M")
         for test, report in tests:
-            run(sys.executable, test, "--source", kernel,
+            # --source: the checkout with the smoke test's harness,
+            # tests/run-qemu-smoke.py, which is kora's.
+            run(sys.executable, test, "--source", ROOT,
                 "--kernel", kernels / args.config / "qemu_virt/kernel.img",
                 "--image", userfs, "--out", report / "qemu")
         if image_out:
