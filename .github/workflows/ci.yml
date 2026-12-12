@@ -26,3 +26,15 @@ jobs:
           tests/check-features.py
   system:
     uses: ./.github/workflows/system.yml
+  # The check main's branch protection requires: kora's checks and the whole
+  # system run passed.
+  verify:
+    name: verify
+    needs: [checks, system]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Kora's checks and the system
+        run: |
+          test "${{ needs.checks.result }}" = success
+          test "${{ needs.system.result }}" = success
