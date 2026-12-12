@@ -33,7 +33,7 @@ def options():
     parser.set_defaults(config="debug")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build", help="distribution output directory")
     parser.add_argument("--source", action="append", default=[], metavar="NAME=DIR",
-                        help="use a different local component checkout (kernel or zx)")
+                        help="use a different local checkout for a component in components.json")
     parser.add_argument("--run", action="store_true", help="open the selected QEMU machine after building")
     parser.add_argument("--smoke", action="store_true", help="run the emulator tests on qemu_virt")
     parser.add_argument("--install-to", type=Path, metavar="DIR", help="update a mounted SD card or staging directory")

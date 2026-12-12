@@ -24,12 +24,22 @@ jobs:
           ref: 72fef026b58cd8e8c28470c43bf61cab1038c987
           path: build/ci-inputs/zx
           persist-credentials: false
-      - name: Check out the emulator's kernel pin
+      - name: Check out the pinned C64 emulator
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: kora-os/emulator-c64
+          ref: 8e63553b41d67c954c1f1fc8d186cae8e3187344
+          path: build/ci-inputs/c64
+          persist-credentials: false
+      - name: Check out the common kernel baseline
         run: |
-          revision=$(cat build/ci-inputs/zx/kernel.rev)
+          revision=$(cat build/ci-inputs/c64/kernel.rev)
+          zx_revision=$(cat build/ci-inputs/zx/kernel.rev)
           [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$zx_revision" =~ ^[0-9a-f]{40}$ ]]
           git clone --single-branch --branch main --no-checkout https://github.com/kora-os/kernel.git build/ci-inputs/kernel
           git -C build/ci-inputs/kernel merge-base --is-ancestor "$revision" origin/main
+          git -C build/ci-inputs/kernel merge-base --is-ancestor "$zx_revision" "$revision"
           git -C build/ci-inputs/kernel checkout --detach "$revision"
       - name: Install build tools and QEMU
         run: |
@@ -37,11 +47,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang lld llvm cmake make mtools dosfstools ripgrep qemu-system-arm
       - name: Verify install behavior
         run: python3 -m unittest discover -s tests -v
-      - name: Build and smoke-test the distribution in QEMU
-        run: ./build.sh --source kernel=build/ci-inputs/kernel --source zx=build/ci-inputs/zx --build-dir build/ci-qemu --smoke
+      - name: Build and smoke-test both emulators in QEMU
+        run: |
+          ./build.sh --source kernel=build/ci-inputs/kernel --source zx=build/ci-inputs/zx \
+            --source c64=build/ci-inputs/c64 --build-dir build/ci-qemu --smoke
       - name: Build and inspect the Raspberry Pi SD image
         run: |
-          ./build.sh --source kernel=build/ci-inputs/kernel --source zx=build/ci-inputs/zx --build-dir build/ci-sd --release --sd-image
-          for file in kernel8-rpi3.img kernel8-rpi4.img bin/init emulators/zx/gozx; do
+          ./build.sh --source kernel=build/ci-inputs/kernel --source zx=build/ci-inputs/zx \
+            --source c64=build/ci-inputs/c64 --build-dir build/ci-sd --release --sd-image
+          for file in kernel8-rpi3.img kernel8-rpi4.img bin/init emulators/zx/gozx emulators/c64/go64 \
+            emulators/c64/roms/open/{basic.rom,kernal.rom,chargen.rom,source.tar.gz}; do
             mdir -i build/ci-sd/koraos-boot.img "::/$file"
           done

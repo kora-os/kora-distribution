@@ -4,6 +4,10 @@
     "zx": {
       "checkout": "../emulator-zx",
       "program": "gozx.elf"
+    },
+    "c64": {
+      "checkout": "../emulator-c64",
+      "program": "go64.elf"
     }
   }
 }
