@@ -163,6 +163,14 @@ def stage_components(out, paths, cmake_components):
     return root
 
 
+def volume_mib(tree):
+    """The volume's size for TREE's files: a quarter more, and 2 MiB, for
+    FAT32's tables, clusters and what the tests' fixtures add (a 64 MiB card
+    must still hold it). create-fs-image.sh's default, 4 MiB, is too small."""
+    files = sum(path.stat().st_size for path in tree.rglob("*") if path.is_file())
+    return max(4, (files * 5 // 4 + MIB - 1) // MIB + 2)
+
+
 def make_userfs(out, paths, cmake_components, programs, smoke):
     kernel = paths["kernel"]
     final = out / "userfs/koraos.img"
@@ -174,12 +182,8 @@ def make_userfs(out, paths, cmake_components, programs, smoke):
         base = Path(temp) / "base.img"
         empty = Path(temp) / "empty"
         empty.mkdir()
-        # A quarter more than the files, and 2 MiB, for FAT32's tables and
-        # clusters: 4 MiB (create-fs-image.sh's default) is too tight already.
-        files = sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
-        size = max(4, (files * 5 // 4 + MIB - 1) // MIB + 2)
         run(require_file(kernel / "create-fs-image.sh"), "--fsroot", empty, "--output", base,
-            "--size", str(size))
+            "--size", str(volume_mib(root)))
         populate(base, root)
         for name, program in programs.items():
             checkout = paths[name]
@@ -206,7 +210,7 @@ def make_userfs(out, paths, cmake_components, programs, smoke):
             run("mcopy", "-s", "-Q", "-i", base, "::/*", tree)
             packaged = Path(temp) / "ordered.img"
             run(kernel / "create-fs-image.sh", "--fsroot", empty, "--output", packaged,
-                "--size", str((base.stat().st_size + MIB - 1) // MIB))
+                "--size", str(volume_mib(tree)))
             populate(packaged, tree)
         else:
             packaged = Path(temp) / "stock.img"
