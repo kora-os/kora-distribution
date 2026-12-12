@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Open (or refresh) a pull request moving the submodule pins to their
+# components' main, and run CI on it: a PR opened with the workflow token
+# starts no workflows by itself, so CI is dispatched on its branch, and its
+# checks attach to the commit the PR shows. Merge it when green, or close it
+# and bump by hand (scripts/bump.sh), with new smoke steps, when a change
+# needs them.
+name: Bump pins
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+concurrency:
+  group: bump
+jobs:
+  bump:
+    if: github.repository == 'kora-os/kora'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: Move the pins
+        id: bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B bump/pins
+          scripts/bump.sh
+          if git diff --quiet origin/main HEAD; then echo "changed=false" >> "$GITHUB_OUTPUT"
+          else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Open the pull request and run CI on it
+        if: steps.bump.outputs.changed == 'true'
+        run: |
+          git push --force origin bump/pins
+          title=$(git log -1 --format=%s)
+          body=$(git log -1 --format=%b)
+          if gh pr view bump/pins --json state --jq .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit bump/pins --title "$title" --body "$body"
+          else
+            gh pr create --base main --head bump/pins --title "$title" --body "$body"
+          fi
+          gh workflow run ci.yml --ref bump/pins

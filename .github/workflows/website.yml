@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Rebuild the website, which reads kora at its pins: the manifesto and the
+# feature list here, the documentation in the kernel's and KoraCLI's docs/.
+# A pin bump is a change of the submodule's path.
+name: Rebuild website
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'project_doc/features.yaml'
+      - 'MANIFESTO.md'
+      - 'kernel'
+      - 'koracli'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: website-rebuild
+  cancel-in-progress: true
+jobs:
+  rebuild:
+    # The deploy hook is a secret of kora-os/kora: a fork has none, and its
+    # pushes to main must not fail for that.
+    if: github.repository == 'kora-os/kora'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Cloudflare Pages build
+        env:
+          HOOK: ${{ secrets.CF_PAGES_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "No CF_PAGES_DEPLOY_HOOK secret: nothing to trigger."; exit 0; fi
+          curl -fsS -X POST "$HOOK"

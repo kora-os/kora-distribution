@@ -1,12 +1,16 @@
 {
-  "kernel": "../koraos",
+  "kernel": "kernel",
+  "components": {
+    "userland": "userland",
+    "koracli": "koracli"
+  },
   "emulators": {
     "zx": {
-      "checkout": "../emulator-zx",
+      "checkout": "emulators/zx",
       "program": "gozx.elf"
     },
     "c64": {
-      "checkout": "../emulator-c64",
+      "checkout": "emulators/c64",
       "program": "go64.elf"
     }
   }

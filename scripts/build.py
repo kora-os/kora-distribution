@@ -13,6 +13,8 @@ import subprocess
 import sys
 import tempfile
 
+from fatimage import populate
+
 from install import install
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,11 +43,16 @@ def options():
                         help="make a FAT32 SD image (default filename: build/koraos-boot.img)")
     parser.add_argument("--sd-size", type=int, metavar="MIB", help="SD image size (default: 128 MiB)")
     parser.add_argument("--clean", action="store_true", help="clean the build directory before building")
+    parser.add_argument("--userfs-only", action="store_true",
+                        help="assemble build/userfs/koraos.img only, for kernel builds of your own "
+                             "(kernel/build.sh --userfs-dir build/userfs)")
     args = parser.parse_args()
 
     wants_sd = args.install_to is not None or args.sd_image is not None
     if args.action == "clean" and (args.target or wants_sd or args.run or args.smoke):
         parser.error("clean operates on the whole build directory")
+    if args.userfs_only and (args.target or wants_sd or args.run or args.smoke or args.action):
+        parser.error("--userfs-only builds no kernel: it takes no targets, SD output, --run or --smoke")
     if args.sd_size is not None and (args.sd_image is None or not 64 <= args.sd_size <= 4096):
         parser.error("--sd-size requires --sd-image and a size from 64 to 4096 MiB")
     requested = args.target or ([*HARDWARE] if wants_sd else ["qemu_virt"])
@@ -69,13 +76,14 @@ def components(overrides):
     manifest = json.loads((ROOT / "components.json").read_text())
     emulators = manifest["emulators"]
     paths = {"kernel": (ROOT / manifest["kernel"]).resolve()}
+    paths.update({name: (ROOT / checkout).resolve() for name, checkout in manifest["components"].items()})
     paths.update({name: (ROOT / spec["checkout"]).resolve() for name, spec in emulators.items()})
     for override in overrides:
         name, sep, path = override.partition("=")
         if not sep or name not in paths or not path:
             raise ValueError(f"Expected --source NAME=DIR for one of {', '.join(paths)}")
         paths[name] = Path(path).resolve()
-    return paths, {name: spec["program"] for name, spec in emulators.items()}
+    return paths, list(manifest["components"]), {name: spec["program"] for name, spec in emulators.items()}
 
 
 def run(*command, **kwargs):
@@ -117,22 +125,71 @@ def require_file(path):
     return path
 
 
-def make_userfs(out, paths, programs, kernel_build, config, smoke):
+def merge(part, root, name, owners):
+    """Copy one component's staged files into the volume's tree; a file two
+    components both install is an error, not a silent overwrite."""
+    for entry in sorted(part.rglob("*")):
+        relative = entry.relative_to(part)
+        target = root / relative
+        if entry.is_dir():
+            target.mkdir(exist_ok=True)
+            continue
+        if relative in owners:
+            raise ValueError(f"/{relative.as_posix()} is installed by both {owners[relative]} and {name}")
+        owners[relative] = name
+        shutil.copy2(entry, target)
+
+
+def stage_components(out, paths, cmake_components):
+    """Build the kernel's probes and each CMake component with the kernel's
+    SDK, install each in a stage of its own and merge them into one tree."""
     kernel = paths["kernel"]
-    stock = out / "kernel/userfs/aarch64"
-    kernels = out / "kernel"
-    run(kernel_build, "--userfs-only", config, "--build-dir", kernels)
+    stage = out / "stage"
+    if stage.exists():
+        shutil.rmtree(stage)
+    root = stage / "root"
+    root.mkdir(parents=True)
+    jobs = str(os.cpu_count() or 4)
+    owners = {}
+    projects = [("probes", require_file(kernel / "cmake/probes/CMakeLists.txt").parent, [])]
+    projects += [(name, require_file(paths[name] / "CMakeLists.txt").parent, [f"-DKORAOS_KERNEL={kernel}"])
+                 for name in cmake_components]
+    for name, source, defines in projects:
+        build_dir = out / "components" / name
+        run("cmake", "-S", source, "-B", build_dir, "-G", "Unix Makefiles", *defines)
+        run("cmake", "--build", build_dir, "--parallel", jobs)
+        run("cmake", "--install", build_dir, "--prefix", stage / name)
+        merge(stage / name, root, name, owners)
+    return root
+
+
+def volume_mib(tree):
+    """The volume's size for TREE's files: a quarter more, and 2 MiB, for
+    FAT32's tables, clusters and what the tests' fixtures add (a 64 MiB card
+    must still hold it). create-fs-image.sh's default, 4 MiB, is too small."""
+    files = sum(path.stat().st_size for path in tree.rglob("*") if path.is_file())
+    return max(4, (files * 5 // 4 + MIB - 1) // MIB + 2)
+
+
+def make_userfs(out, paths, cmake_components, programs, smoke):
+    kernel = paths["kernel"]
     final = out / "userfs/koraos.img"
-    final.parent.mkdir(exist_ok=True)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    root = stage_components(out, paths, cmake_components)
     tests = []
     hooks = []
     with tempfile.TemporaryDirectory(prefix="compose-", dir=final.parent) as temp:
-        base = stock / "koraos.img"
+        base = Path(temp) / "base.img"
+        empty = Path(temp) / "empty"
+        empty.mkdir()
+        run(require_file(kernel / "create-fs-image.sh"), "--fsroot", empty, "--output", base,
+            "--size", str(volume_mib(root)))
+        populate(base, root)
         for name, program in programs.items():
             checkout = paths[name]
             tool = checkout / "tools"
             target = out / "components" / name
-            run(require_file(tool / "build-program.sh"), kernel, stock / "libc/libkoraos_libc.a", target)
+            run(require_file(tool / "build-program.sh"), kernel, target)
             extra = []
             if smoke:
                 report = out / "smoke" / name
@@ -145,22 +202,35 @@ def make_userfs(out, paths, programs, kernel_build, config, smoke):
                 require_file(target / program), composed, *extra)
             hooks.append(require_file(tool / "startup.py").read_bytes())
             base = composed
-        if not programs:
+        if programs:
+            # The emulators' installers repack the volume with mcopy -s, in
+            # the host's directory order: put it back in natural order.
+            tree = Path(temp) / "tree"
+            tree.mkdir()
+            run("mcopy", "-s", "-Q", "-i", base, "::/*", tree)
+            packaged = Path(temp) / "ordered.img"
+            run(kernel / "create-fs-image.sh", "--fsroot", empty, "--output", packaged,
+                "--size", str(volume_mib(tree)))
+            populate(packaged, tree)
+        else:
             packaged = Path(temp) / "stock.img"
             shutil.copyfile(base, packaged)
-            base = packaged
-        base.replace(final)
+        packaged.replace(final)
     return final, hooks, tests
 
 
-def build(args, out, paths, programs, install_to, image_out):
+def build(args, out, paths, cmake_components, programs, install_to, image_out):
     select_tools(args.run or args.smoke)
     info = source_info(paths)
     kernel = paths["kernel"]
     kernel_build = require_file(kernel / "build.sh")
     kernels = out / "kernel"
     config = "--" + args.config
-    userfs, hooks, tests = make_userfs(out, paths, programs, kernel_build, config, args.smoke)
+    userfs, hooks, tests = make_userfs(out, paths, cmake_components, programs, args.smoke)
+    if args.userfs_only:
+        (out / "sources.json").write_text(json.dumps(info, indent=2) + "\n")
+        print(f"Userfs ready at {userfs}", flush=True)
+        return userfs
     common = [config, "--build-dir", kernels, "--userfs-dir", userfs.parent]
     disk_targets = [target for target in args.targets if target not in QEMU_PI]
     ramdisk_targets = [target for target in args.targets if target in QEMU_PI]
@@ -173,7 +243,9 @@ def build(args, out, paths, programs, install_to, image_out):
             size = (userfs.stat().st_size + MIB - 1) // MIB
             run(kernel_build, *common, *target_flags(ramdisk_targets), "--ramdisk", f"{size}M")
         for test, report in tests:
-            run(sys.executable, test, "--source", kernel,
+            # --source: the checkout with the smoke test's harness,
+            # tests/run-qemu-smoke.py, which is kora's.
+            run(sys.executable, test, "--source", ROOT,
                 "--kernel", kernels / args.config / "qemu_virt/kernel.img",
                 "--image", userfs, "--out", report / "qemu")
         if image_out:
@@ -194,7 +266,7 @@ def target_flags(targets):
 
 
 def clean(out):
-    for name in ("kernel", "components", "userfs", "smoke", "sources.json", "koraos-boot.img"):
+    for name in ("kernel", "components", "stage", "userfs", "smoke", "sources.json", "koraos-boot.img"):
         entry = out / name
         if entry.is_symlink() or entry.is_file():
             entry.unlink()
@@ -204,7 +276,7 @@ def clean(out):
 
 def main():
     args = options()
-    paths, programs = components(args.source)
+    paths, cmake_components, programs = components(args.source)
     out = args.build_dir.resolve()
     # Never use a source checkout itself or its ancestor as the generated tree.
     if any(out == source or out in source.parents for source in (ROOT, *paths.values())):
@@ -231,7 +303,7 @@ def main():
         if args.action == "clean":
             print(f"Cleaned distribution outputs in {out}")
             return
-        userfs = build(args, out, paths, programs, install_to, image_out)
+        userfs = build(args, out, paths, cmake_components, programs, install_to, image_out)
     if args.run:
         env = dict(os.environ, KORA_QEMU_FB="1")
         if args.run_target == "qemu_virt":

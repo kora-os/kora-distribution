@@ -1,0 +1,732 @@
+# KoraOS feature status.
+#
+# Machine-readable list of what KoraOS supports and what is coming, consumed by
+# the project website. Validated in CI by tests/check-features.py; update it in
+# the same PR that changes a feature's status.
+#
+# Layout: categories -> features. Category and feature ids are lowercase
+# kebab-case and unique (feature ids across the whole file).
+#
+# Feature fields:
+#   id           required  stable identifier, never reused
+#   name         required  short display name
+#   status       required  wish | planned | in_progress | completed
+#                            wish         an idea, not scheduled
+#                            planned      scheduled in project_doc/roadmap.md
+#                            in_progress  being implemented
+#                            completed    merged to main
+#   description  optional  one sentence for the website
+#   milestone    optional  roadmap milestone number (project_doc/roadmap.md)
+#   platforms    optional  subset of: rpi3, rpi4, qemu-raspi3b, qemu-virt;
+#                          omitted means the feature is platform independent
+#   prs          optional  pull request numbers in `repository`
+#   completed    required for completed features: date merged (YYYY-MM-DD)
+#   version      optional, completed features only: first release containing it
+
+schema: 1
+repository: https://github.com/kora-os/kernel
+
+categories:
+  - id: platforms
+    name: Platforms
+    features:
+      - id: rpi3
+        name: Raspberry Pi 3
+        status: completed
+        description: Boots on real Raspberry Pi 3 hardware from the SD card.
+        platforms: [rpi3]
+        completed: 2026-09-18
+        prs: [19, 20]
+      - id: rpi4
+        name: Raspberry Pi 4
+        status: completed
+        description: Boots on real Raspberry Pi 4 hardware from the SD card.
+        platforms: [rpi4]
+        completed: 2026-09-18
+        prs: [19, 21]
+      - id: qemu-raspi3b
+        name: QEMU raspi3b
+        status: completed
+        description: Runs in QEMU's Raspberry Pi 3 emulation for quick testing.
+        platforms: [qemu-raspi3b]
+        completed: 2025-11-02
+      - id: qemu-virt
+        name: QEMU virt
+        status: completed
+        description: Independent AArch64 development target with VirtIO devices.
+        platforms: [qemu-virt]
+        completed: 2026-09-30
+        prs: [38, 39, 40, 41, 42]
+
+  - id: kernel
+    name: Kernel core
+    features:
+      - id: boot-el1
+        name: Boot and EL1 kernel
+        status: completed
+        description: Drops from EL2/EL3 to EL1 and parks secondary cores.
+        completed: 2026-06-10
+      - id: exceptions
+        name: Exception vectors
+        status: completed
+        description: EL1 vector table with trap handling for kernel and EL0.
+        completed: 2026-06-10
+      - id: interrupts
+        name: Interrupt controllers
+        status: completed
+        description: BCM controller on Pi 3, GIC-400 on Pi 4, GICv2 on virt.
+        completed: 2026-09-30
+        prs: [15, 32, 38]
+      - id: system-timer
+        name: System timer
+        status: completed
+        description: Generic-timer delays and a periodic interrupt tick.
+        completed: 2026-09-17
+        prs: [14, 15]
+      - id: mmu
+        name: MMU with flat identity map
+        status: completed
+        description: One shared address space with no memory protection, by design.
+        completed: 2026-06-10
+      - id: frame-allocator
+        name: Page frame allocator
+        status: completed
+        description: Freeable bitmap allocator for physical pages.
+        completed: 2026-07-23
+        prs: [1]
+      - id: kernel-heap
+        name: Kernel heap
+        status: completed
+        description: Small-object kmalloc for the kernel and the USB stack.
+        milestone: 6
+        completed: 2026-10-03
+        prs: [45]
+      - id: cxx-runtime
+        name: Freestanding C++ runtime
+        status: completed
+        description: Lets the kernel host C++ code such as the Circle USB stack.
+        completed: 2026-09-17
+        prs: [13]
+      - id: message-ports
+        name: Message ports
+        status: in_progress
+        description: Queues that carry a pointer and a wake-up between tasks, so a write to a console reaches the task that draws it.
+        prs: [101]
+      - id: signals
+        name: Signals
+        status: in_progress
+        description: Exec-style signal bits per thread, so one task waits on several ports, its children and other threads at once.
+        prs: [103]
+      - id: boot-log
+        name: Boot log ring
+        status: planned
+        description: The kernel keeps its boot log in a ring buffer as well as on the serial line, for a log view on screen.
+
+  - id: multitasking
+    name: Multitasking
+    features:
+      - id: cooperative-processes
+        name: Cooperative processes
+        status: completed
+        description: Nested spawn/wait process model with per-task file tables.
+        completed: 2026-08-12
+        prs: [4]
+      - id: preemptive-scheduler
+        name: Preemptive scheduler
+        status: completed
+        description: Timer-driven task switching with sleeping and wait queues.
+        milestone: 7
+        completed: 2026-10-07
+        prs: [51, 52]
+      - id: smp
+        name: Multicore (SMP)
+        status: completed
+        description: User programs run in parallel on all cores under one big kernel lock.
+        milestone: 7
+        completed: 2026-10-19
+        prs: [57, 58, 59, 60]
+      - id: core-pinning
+        name: Core placement and pinning
+        status: completed
+        description: Per-core run queues; tasks can be started on a chosen core.
+        milestone: 7
+        completed: 2026-10-19
+        prs: [60]
+      - id: reschedule-ipi
+        name: Cross-core wake-ups
+        status: in_progress
+        description: A task woken for another core runs at once, through a reschedule IPI, instead of on that core's next tick.
+        milestone: 7
+        prs: [166]
+      - id: threads
+        name: Threads and jobs
+        status: completed
+        description: Threads sharing a process, plus a job API to queue work to a core.
+        milestone: 7
+        completed: 2026-10-20
+        prs: [61]
+
+  - id: userland
+    name: Userland
+    features:
+      - id: el0-programs
+        name: User programs in EL0
+        status: completed
+        description: Position-independent ELF64 programs loaded and run in EL0.
+        completed: 2026-07-24
+        prs: [2, 3]
+      - id: syscalls
+        name: System calls
+        status: completed
+        description: I/O, memory, process and file syscalls with a private ABI.
+        completed: 2026-09-16
+        prs: [5, 10]
+      - id: load-from-disk
+        name: Programs loaded from disk
+        status: completed
+        description: The kernel boots /bin/init and programs load from the filesystem.
+        completed: 2026-09-16
+        prs: [11]
+      - id: user-memory
+        name: Growable user memory
+        status: completed
+        description: Page allocation syscalls and a pool-based malloc in libk.
+        milestone: 6
+        completed: 2026-10-04
+        prs: [48]
+      - id: libc
+        name: C library
+        status: in_progress
+        description: A small native ISO C library on the KoraOS syscalls, the base for koracli and MicroPython.
+        milestone: 12
+        prs: [76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 95, 96, 97, 98, 116, 119, 120]
+      - id: userland-on-libc
+        name: User programs on the C library
+        status: completed
+        description: The shell, the tools and the demos use stdio and the ISO C functions; libk keeps the KoraOS API only.
+        milestone: 12
+        completed: 2026-11-15
+        prs: [88, 89, 90, 91, 92, 93]
+      - id: console-handles
+        name: Console handles
+        status: completed
+        description: A program's stdin and stdout are handles to a console instead of fixed file descriptors.
+        completed: 2026-11-23
+        prs: [102, 108]
+
+  - id: shell
+    name: Shell
+    features:
+      - id: interactive-shell
+        name: Interactive shell
+        status: completed
+        description: Runs programs by name with arguments.
+        completed: 2026-09-14
+        prs: [6]
+      - id: os-commands
+        name: OS commands
+        status: completed
+        description: ls, cat, echo and friends.
+        completed: 2026-09-16
+        prs: [10]
+      - id: file-commands
+        name: File management commands
+        status: completed
+        description: cp, rm, mkdir, rmdir, mv and sync on writable volumes.
+        milestone: 9
+        completed: 2026-10-05
+        prs: [55]
+      - id: volume-navigation
+        name: Volume navigation
+        status: completed
+        description: Amiga-style device and volume names, assigns, cd and pwd.
+        milestone: 8
+        completed: 2026-10-04
+        prs: [47, 49]
+      - id: redirection
+        name: Redirection
+        status: in_progress
+        description: Programs read stdin from a file and write stdout to one, with <, > and >>.
+        prs: [102]
+      - id: job-control
+        name: Background jobs and pinning
+        status: completed
+        description: Run programs in the background or on a chosen core.
+        milestone: 7
+        completed: 2026-10-19
+        prs: [52, 60]
+      - id: multicore-demos
+        name: Multicore demos
+        status: completed
+        description: A Mandelbrot rendered as one job per core, and hand-pinned unbalanced sub-processes.
+        milestone: 7
+        completed: 2026-10-20
+        prs: [62]
+      - id: line-editing
+        name: Console line editing
+        status: completed
+        description: Line editing, history and a raw/cooked switch provided by the console to every program.
+        completed: 2026-11-23
+        prs: [106, 108]
+      - id: break-key
+        name: Ctrl+C break
+        status: completed
+        description: Ctrl+C stops the program in the foreground of a console.
+        completed: 2026-11-23
+        prs: [106, 108]
+
+  # KoraCLI (kora-os/koracli): project_doc/koracli-spec.md (what it is), koracli-plan.md (the
+  # steps), docs/koracli.md (the user reference).
+  - id: koracli
+    name: KoraCLI
+    description: The shell the machine starts in, like switching on a home computer, with Python, two BASIC dialects and OS commands at one prompt.
+    features:
+      - id: koracli
+        name: KoraCLI shell
+        status: completed
+        description: The fullscreen shell on its own screen, with a top bar, a mode indicator and function-key labels; it replaces the shell.
+        prs: [124, 126, 129]
+        completed: 2026-11-25
+      - id: python
+        name: MicroPython
+        status: completed
+        description: MicroPython ported to KoraOS, KoraCLI's main language, with a kora module over the OS API.
+        prs: [121, 122]
+        completed: 2026-11-25
+      - id: koracli-console
+        name: KoraCLI console
+        status: completed
+        description: The console task behind KoraCLI, with bars outside the text grid and keys delivered as events.
+        prs: [123]
+        completed: 2026-11-25
+      - id: koracli-python-mode
+        name: Python mode
+        status: completed
+        description: A Python prompt with multi-line blocks, block history and one-character prefixes for BASIC lines and OS commands.
+        prs: [124]
+        completed: 2026-11-25
+      - id: koracli-os-commands
+        name: OS commands from Python
+        status: completed
+        description: Run or capture programs with !cmd and kora.run, and add commands as Python wrappers.
+        prs: [125, 126]
+        completed: 2026-11-25
+      - id: koracli-os-mode
+        name: OS mode
+        status: completed
+        description: A plain command shell with redirection, background jobs and core pinning, everything the shell before it had.
+        prs: [126]
+        completed: 2026-11-25
+      - id: basic
+        name: Classic BASIC
+        status: completed
+        description: A line-numbered BASIC in the tradition of the Commodore 64, MSX and GW-BASIC.
+        prs: [127, 130]
+        completed: 2026-11-26
+      - id: bbc-basic
+        name: BBC BASIC
+        status: completed
+        description: A second dialect modelled on BBC BASIC V, with PROC, FN, multi-line IF and star commands.
+        prs: [131, 132, 133, 134, 135]
+        completed: 2026-11-28
+      - id: koracli-shared-variables
+        name: Shared variables
+        status: completed
+        completed: 2026-11-26
+        description: Python and BASIC see the same variables, with BASIC's type suffixes mapped to Python types.
+        prs: [128]
+      - id: koracli-machine-access
+        name: Machine access
+        status: completed
+        completed: 2026-11-30
+        description: PEEK, POKE, indirection operators, SYS and a GPIO layer, from BASIC and from Python.
+        prs: [136, 137, 138, 139, 140]
+      - id: koracli-graphics
+        name: Graphics and sound
+        status: completed
+        completed: 2026-12-06
+        description: One graphics and sound library for both languages, drawing on a screen of its own and playing on the audio jack and HDMI.
+        prs: [141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 162]
+      - id: koracli-screen-editor
+        name: Full-screen editor
+        status: completed
+        completed: 2026-12-07
+        description: A C64-style editor where Enter on any line on the screen enters it again.
+        prs: [153, 154]
+      - id: koracli-help
+        name: Help
+        status: completed
+        completed: 2026-12-07
+        description: HELP in BASIC, help() and ? in Python, from one source, and later F1 context help.
+        prs: [155]
+      - id: koracli-startup
+        name: Startup file and configuration
+        status: completed
+        completed: 2026-12-06
+        description: A Python startup file and settings for the starting mode and dialect, the function keys, Classic BASIC's prompt, the font and the screen's size, saved with config.save().
+        prs: [152]
+      - id: koracli-jobs
+        name: Job objects
+        status: completed
+        description: Background jobs as Python objects, with jobs and fg; their output above the line being typed, and their input waiting for fg.
+        prs: [157, 158, 159]
+        completed: 2026-12-08
+      - id: koracli-rich-results
+        name: Objects from commands
+        status: completed
+        description: Built-in commands give Python objects that show as they list, dir's files with their sizes, volumes, assigns, jobs and the current directory.
+        prs: [163]
+        completed: 2026-12-09
+      - id: koracli-pipes
+        name: Pipes in OS mode
+        status: completed
+        description: Commands joined with |, passing Python objects between wrappers and text between programs running together; filters grep, head, tail, sort and wc.
+        prs: [164, 165]
+        completed: 2026-12-09
+      - id: koracli-help-panel
+        name: Help panel
+        status: completed
+        description: F1 on a word opens a side panel with its help entry and examples.
+        prs: [168]
+        completed: 2026-12-09
+      - id: basic-transpiler
+        name: BASIC transpiler
+        status: completed
+        description: A BASIC program compiled to Python on its first run and cached, for speed.
+        prs: [169, 170, 171, 172]
+        completed: 2026-12-10
+      - id: koracli-graphics-layer
+        name: Graphics over the console
+        status: wish
+        description: Graphics composited over KoraCLI's text with transparency, possibly on the GPU.
+      - id: other-basics
+        name: Other BASICs
+        status: wish
+        description: BASICs without line numbers, such as QBasic or AmigaBASIC, as applications of their own.
+
+  - id: emulators
+    name: Emulators
+    description: Existing emulator cores ported as userland programs and packaged with Kora Distribution.
+    features:
+      - id: emulator-zx
+        name: ZX Spectrum 48K (gozx)
+        status: completed
+        description: Fuse libretro runs original or OpenSE BASIC on a dedicated screen and loads TAP, TZX, and 48K Z80 images.
+        completed: 2026-12-09
+      - id: emulator-volume
+        name: Emulator volume and media
+        status: completed
+        description: The emulators assign provides per-machine directories for configuration, ROMs, and program images.
+        completed: 2026-12-09
+      - id: emulator-distribution
+        name: Kora Distribution
+        status: completed
+        description: One build assembles the kernel, userland, and emulator for QEMU or a Raspberry Pi SD card.
+        platforms: [rpi3, rpi4, qemu-virt]
+        completed: 2026-12-09
+      - id: emulator-c64
+        name: Commodore 64 (go64)
+        status: wish
+        description: Proposed userland Commodore 64 port with VICE x64sc as the candidate core.
+      - id: emulator-msx
+        name: MSX (gomsx)
+        status: wish
+      - id: emulator-bbc-master
+        name: BBC Master (gobbc)
+        status: wish
+      - id: emulator-amiga
+        name: Commodore Amiga (goamiga)
+        status: wish
+      - id: emulator-atari-st
+        name: Atari ST (gost)
+        status: wish
+      - id: emulator-pc
+        name: PC (gopc)
+        status: wish
+      - id: emulator-arcade
+        name: Arcade (gomame)
+        status: wish
+
+  - id: storage
+    name: Storage and filesystems
+    features:
+      - id: block-layer
+        name: Block device layer
+        status: completed
+        description: Common block device interface with an embedded ramdisk.
+        completed: 2026-09-15
+        prs: [8]
+      - id: fat32-read
+        name: FAT32 read
+        status: completed
+        description: Reads FAT32 files with long filenames.
+        completed: 2026-09-16
+        prs: [9]
+      - id: virtio-block
+        name: VirtIO block storage
+        status: completed
+        description: Disk images attached to QEMU virt.
+        platforms: [qemu-virt]
+        completed: 2026-09-30
+        prs: [40]
+      - id: volumes
+        name: Volumes and assigns
+        status: completed
+        description: Several mounted volumes addressed by device or volume name.
+        milestone: 8
+        completed: 2026-10-04
+        prs: [47, 49]
+      - id: partitions
+        name: MBR partitions
+        status: completed
+        description: Bounded primary FAT32 partition devices discovered from MBR disks.
+        milestone: 8
+        completed: 2026-10-04
+        prs: [46]
+      - id: fat32-write
+        name: FAT32 write
+        status: completed
+        description: Create, write, rename and delete files and directories.
+        milestone: 9
+        completed: 2026-10-05
+        prs: [50, 54, 55]
+      - id: sd-card
+        name: SD card
+        status: completed
+        description: Native SD card driver, so the boot card is a usable volume.
+        platforms: [rpi3, rpi4, qemu-raspi3b]
+        milestone: 10
+        completed: 2026-10-25
+        prs: [63, 64]
+      - id: ramdisk
+        name: Read-write ramdisk
+        status: completed
+        description: Optional ramdisk of any size up to the free RAM, chosen at build time; otherwise the system boots from the SD card or a USB drive.
+        platforms: [rpi3, rpi4, qemu-raspi3b, qemu-virt]
+        milestone: 10
+        completed: 2026-10-28
+        prs: [71]
+      - id: usb-mass-storage
+        name: USB mass storage
+        status: completed
+        description: USB sticks and drives as volumes.
+        platforms: [rpi3, rpi4, qemu-raspi3b]
+        milestone: 10
+        completed: 2026-10-27
+        prs: [67]
+
+  - id: display
+    name: Display and graphics
+    features:
+      - id: hdmi-framebuffer
+        name: HDMI framebuffer
+        status: completed
+        description: Framebuffer output on HDMI via the VideoCore mailbox.
+        platforms: [rpi3, rpi4, qemu-raspi3b]
+        completed: 2026-09-26
+        prs: [22]
+      - id: ramfb
+        name: ramfb display
+        status: completed
+        description: Framebuffer output on QEMU virt.
+        platforms: [qemu-virt]
+        completed: 2026-09-30
+        prs: [39]
+      - id: terminal
+        name: Screen terminal
+        status: completed
+        description: Scrolling terminal with xterm escape sequences and scrollback.
+        completed: 2026-09-27
+        prs: [23, 25, 26]
+      - id: user-framebuffer
+        name: Framebuffer access from programs
+        status: completed
+        description: Programs can draw directly to the screen.
+        completed: 2026-08-29
+        prs: [5]
+      - id: native-resolution
+        name: Native resolution
+        status: completed
+        description: The display starts at the monitor's own resolution, or at the size config.txt asks for; the monitor's EDID is read and decoded, and the display tool lists its modes.
+        platforms: [rpi3, rpi4]
+        completed: 2026-12-01
+        prs: [141]
+      - id: screen-resolution
+        name: Screens of their own size
+        status: completed
+        description: Each screen at a resolution of its own, Amiga style, scaled by the screen manager to the display (whole factors when it fits twice); display WxH sizes the console's screen.
+        completed: 2026-12-02
+        prs: [142]
+      - id: audio-jack
+        name: Sound on the audio jack
+        status: completed
+        description: Programs write 16-bit stereo samples to the Pi's audio jack (Circle's PWM sound through DMA); the tone tool plays a square wave.
+        platforms: [rpi3, rpi4]
+        completed: 2026-12-03
+        prs: [147]
+      - id: synthesizer
+        name: Sound synthesizer
+        status: completed
+        description: Four voices in the kernel, each playing a queue of notes (square waves or noise, started together for chords), mixed on the audio jack and HDMI; sound() in Python, SOUND in both BASICs.
+        platforms: [rpi3, rpi4]
+        completed: 2026-12-04
+        prs: [148, 149]
+      - id: hdmi-sound
+        name: Sound over HDMI
+        status: completed
+        description: The same mix as the audio jack on a display that takes sound (Circle's HDMI sound; HDMI0 on a Pi 4), kept in step with the jack's clock.
+        platforms: [rpi3, rpi4]
+        completed: 2026-12-06
+        prs: [150]
+      - id: hdmi-hotplug
+        name: HDMI hotplug
+        status: planned
+        description: Connect or disconnect a display while running.
+        platforms: [rpi3, rpi4]
+        milestone: 11
+      - id: gpu
+        name: GPU acceleration
+        status: wish
+        description: Use the VideoCore GPU for accelerated graphics.
+        platforms: [rpi3, rpi4]
+      - id: console-library
+        name: Console library
+        status: in_progress
+        description: The terminal as a user-space library, with an escape parser, a cell grid and a renderer that draws into any surface.
+        prs: [100]
+      - id: screen-manager
+        name: Screen manager
+        status: completed
+        description: A user task that owns the screen and the input queue and hosts the consoles programs run in.
+        completed: 2026-11-23
+        prs: [105, 108]
+      - id: framebuffer-handoff
+        name: Framebuffer hand-off
+        status: completed
+        description: The kernel hands the framebuffer to one task and takes it back when that task exits or crashes.
+        completed: 2026-11-23
+        prs: [104, 108]
+      - id: console-fonts
+        name: Console fonts
+        status: completed
+        description: Loadable fonts and Unicode text through a glyph provider, beyond the built-in 8x8 font.
+        completed: 2026-11-24
+        prs: [114, 115]
+      - id: console-graphics
+        name: Console graphics layer
+        status: planned
+        description: Pixels and redefinable glyphs composited under the text of a console.
+      - id: gui
+        name: Graphical desktop
+        status: wish
+        description: An optional GUI that runs as an application and hosts consoles in its windows.
+
+  - id: input
+    name: Input and USB
+    features:
+      - id: uart-console
+        name: Serial console
+        status: completed
+        description: UART kernel log and debug console; the shell is on the screen.
+        completed: 2026-09-27
+        prs: [24, 33]
+      - id: usb-host-pi3
+        name: USB host (Pi 3)
+        status: completed
+        description: DWC2 USB controller through the Circle USB stack.
+        platforms: [rpi3]
+        completed: 2026-09-26
+        prs: [16, 17, 18]
+      - id: usb-host-pi4
+        name: USB host (Pi 4)
+        status: completed
+        description: PCIe and xHCI USB controller through the Circle USB stack.
+        platforms: [rpi4]
+        completed: 2026-09-30
+        prs: [34, 35]
+      - id: usb-keyboard
+        name: USB keyboard
+        status: completed
+        description: USB HID keyboards drive the shell.
+        platforms: [rpi3, rpi4]
+        completed: 2026-09-30
+        prs: [18, 35]
+      - id: virtio-keyboard
+        name: VirtIO keyboard
+        status: completed
+        description: Keyboard input on QEMU virt.
+        platforms: [qemu-virt]
+        completed: 2026-09-30
+        prs: [41]
+      - id: usb-hotplug
+        name: USB hotplug
+        status: planned
+        description: Plug and unplug USB devices while running.
+        platforms: [rpi3, rpi4]
+        milestone: 11
+      - id: input-events
+        name: Input events
+        status: in_progress
+        description: Keys and mouse reach user space as structured events instead of bytes.
+        prs: [99, 104]
+      - id: keylog
+        name: Key event trace
+        status: in_progress
+        description: The debug console's keylog shows each key event, xev style, with the device that sent it and the task that took it.
+        prs: [104]
+      - id: mouse
+        name: Mouse
+        status: in_progress
+        description: Mouse movement, buttons and wheel, also through xterm mouse reporting.
+        prs: [111, 112]
+
+  - id: networking
+    name: Networking
+    features:
+      - id: ethernet
+        name: Ethernet
+        status: wish
+        description: Wired networking (USB LAN on Pi 3, GENET on Pi 4, VirtIO on virt).
+      - id: wifi
+        name: Wi-Fi
+        status: wish
+        description: Wireless networking on the Pi's built-in chip.
+        platforms: [rpi3, rpi4]
+      - id: tcp-ip
+        name: TCP/IP stack
+        status: wish
+        description: IPv4, TCP and UDP for programs.
+
+  - id: development
+    name: Development and testing
+    features:
+      - id: build-system
+        name: Unified build
+        status: completed
+        description: One build script for all targets with a shared userland image.
+        completed: 2026-09-30
+        prs: [43]
+      - id: sd-image
+        name: SD card image
+        status: completed
+        description: Bootable SD card image with pinned Pi firmware.
+        completed: 2026-09-18
+        prs: [19]
+      - id: host-tests
+        name: Host unit tests
+        status: completed
+        description: Sanitizer-checked unit tests that run on the build machine.
+        completed: 2026-09-27
+        prs: [27]
+      - id: qemu-smoke-tests
+        name: QEMU smoke tests
+        status: completed
+        description: Boots each QEMU target and drives the shell automatically.
+        completed: 2026-09-30
+        prs: [28, 42]
+      - id: ci
+        name: Continuous integration
+        status: completed
+        description: GitHub Actions runs tests and builds every target on each PR.
+        completed: 2026-09-27
+        prs: [29, 30]
